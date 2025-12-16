@@ -1,14 +1,13 @@
 package main
 
 import (
+	"embed"
 	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
 	"image/png"
 	"io"
-	"mime/multipart"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,9 +15,14 @@ import (
 	"time"
 
 	ico "github.com/Kodeworks/golang-image-ico"
-	"github.com/gin-gonic/gin"
 	log "github.com/sirupsen/logrus"
+	"github.com/wailsapp/wails/v2"
+	"github.com/wailsapp/wails/v2/pkg/options"
+	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 )
+
+//go:embed all:frontend
+var assets embed.FS
 
 // SimpleFormatter 自定义日志格式化器，输出简洁的日志格式
 // 格式：2025-12-16 21:51:20 INFO 正在启动图片转换服务器...
@@ -58,102 +62,208 @@ func init() {
 	log.SetOutput(io.MultiWriter(os.Stdout, logFile))
 }
 
+// App struct
+type App struct {}
+
+// NewApp creates a new App application struct
+func NewApp() *App {
+	return &App{}
+}
+
 func main() {
 	log.Println("正在启动图片转换服务器...")
-	gin.SetMode(gin.ReleaseMode)
-	// 创建Gin路由引擎
-	r := gin.Default()
+
+	// 创建应用程序实例
+	app := NewApp()
+
 	// 设置静态文件目录（确保目录存在）
 	if err := os.MkdirAll("./static", 0755); err != nil {
 		log.Fatalf("创建静态文件目录失败: %v", err)
 	}
-	r.Static("/static", "./static")
-	// 设置模板目录
-	r.LoadHTMLGlob("templates/*")
 
-	// 定义路由
-	r.GET("/", indexHandler)
-	r.POST("/convert", convertHandler)
+	// 创建 Wails 应用程序
+	err := wails.Run(&options.App{
+		Title:       "图片格式转换工具",
+		Width:       800,
+		Height:      600,
+		AssetServer: &assetserver.Options{Assets: assets},
+		BackgroundColour: &options.RGBA{
+			R: 255,
+			G: 255,
+			B: 255,
+			A: 1,
+		},
+		Bind: []interface{}{
+			app,
+		},
+	})
 
-	// 启动服务器
-	log.Printf("服务器已启动，监听端口: %s\n", ":8080")
-	r.Run(":8080")
+	if err != nil {
+		log.Fatalf("启动应用程序失败: %v", err)
+	}
 }
 
-// 首页处理函数
-func indexHandler(c *gin.Context) {
-	c.HTML(http.StatusOK, "index.html", nil)
-}
-
-// 图片转换处理函数
-func convertHandler(c *gin.Context) {
-	targetFormat := c.PostForm("format")
-	log.Printf("收到转换请求\n")
+// ConvertImage 转换图片格式
+func (a *App) ConvertImage(imageData []byte, filename string, targetFormat string) (map[string]interface{}, error) {
+	log.Printf("收到转换请求: %s -> %s\n", filename, targetFormat)
 
 	// 验证目标格式
 	if targetFormat != "ico" && targetFormat != "jpg" && targetFormat != "png" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "不支持的目标格式"})
-		return
+		return nil, fmt.Errorf("不支持的目标格式")
 	}
 
-	// 获取多文件上传
-	form, err := c.MultipartForm()
+	// 设置最大上传文件大小（10MB）
+	maxFileSize := int64(10 * 1024 * 1024)
+	if int64(len(imageData)) > maxFileSize {
+		return nil, fmt.Errorf("文件过大")
+	}
+
+	// 使用原始文件名的基础部分，只更改扩展名，确保文件名安全
+	baseName := filepath.Base(filename)
+	nameWithoutExt := baseName[:len(baseName)-len(filepath.Ext(baseName))]
+	nameWithoutExt = strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.' {
+			return r
+		}
+		return '_'
+	}, nameWithoutExt)
+	outputFilename := fmt.Sprintf("%s.%s", nameWithoutExt, targetFormat)
+	outputPath := fmt.Sprintf("./static/%s", outputFilename)
+
+	// 创建文件读取器
+	reader := strings.NewReader(string(imageData))
+
+	// 解码图片
+	srcImage, _, err := image.Decode(reader)
 	if err != nil {
-		log.Printf("文件上传失败 - 错误: %v\n", err)
-		c.JSON(http.StatusBadRequest, gin.H{"error": "文件上传失败"})
-		return
+		return nil, fmt.Errorf("图片解码失败: %v", err)
 	}
 
-	files := form.File["image"]
-	log.Printf("文件上传成功 - 共 %d 个文件\n", len(files))
+	// 创建输出文件
+	dstFile, err := os.Create(outputPath)
+	if err != nil {
+		return nil, fmt.Errorf("创建输出文件失败: %v", err)
+	}
+	defer dstFile.Close()
+
+	// 执行转换
+	switch targetFormat {
+	case "ico":
+		err = ico.Encode(dstFile, srcImage)
+	case "jpg":
+		// 处理透明背景，将其替换为白色
+		processedImage := removeTransparency(srcImage)
+		err = jpeg.Encode(dstFile, processedImage, &jpeg.Options{Quality: 85})
+	case "png":
+		err = png.Encode(dstFile, srcImage)
+	default:
+		err = fmt.Errorf("不支持的格式: %s", targetFormat)
+	}
+
+	if err != nil {
+		return nil, fmt.Errorf("图片转换失败: %v", err)
+	}
+
+	log.Printf("转换成功: %s -> %s\n", filename, outputFilename)
+
+	return map[string]interface{}{
+		"success":      true,
+		"original":     filename,
+		"converted":    outputFilename,
+		"path":         outputPath,
+	}, nil
+}
+
+// BatchConvertImage 批量转换图片格式
+func (a *App) BatchConvertImage(imageDataList [][]byte, filenames []string, targetFormat string) (map[string]interface{}, error) {
+	log.Printf("收到批量转换请求: %d 个文件 -> %s\n", len(imageDataList), targetFormat)
+
+	// 验证目标格式
+	if targetFormat != "ico" && targetFormat != "jpg" && targetFormat != "png" {
+		return nil, fmt.Errorf("不支持的目标格式")
+	}
 
 	// 设置最大上传文件大小（10MB）
 	maxFileSize := int64(10 * 1024 * 1024)
 
 	// 处理所有上传的文件
-	results := make([]map[string]string, 0, len(files))
+	results := make([]map[string]string, 0, len(imageDataList))
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 
-	for i, fileHeader := range files {
+	for i, imageData := range imageDataList {
 		// 限制文件大小
-		if fileHeader.Size > maxFileSize {
-			log.Printf("文件过大: %s - 大小: %d bytes\n", fileHeader.Filename, fileHeader.Size)
+		if int64(len(imageData)) > maxFileSize {
+			log.Printf("文件过大: %s - 大小: %d bytes\n", filenames[i], len(imageData))
 			continue
 		}
 
 		wg.Add(1)
-		go func(i int, fileHeader *multipart.FileHeader) {
+		go func(i int, imageData []byte, filename string) {
 			defer wg.Done()
 
-			log.Printf("处理文件 %d/%d: %s (%d bytes)\n", i+1, len(files), fileHeader.Filename, fileHeader.Size)
+			log.Printf("处理文件 %d/%d: %s (%d bytes)\n", i+1, len(imageDataList), filename, len(imageData))
 
-			// 打开文件
-			file, err := fileHeader.Open()
+			// 使用原始文件名的基础部分，只更改扩展名，确保文件名安全
+			baseName := filepath.Base(filename)
+			nameWithoutExt := baseName[:len(baseName)-len(filepath.Ext(baseName))]
+			nameWithoutExt = strings.Map(func(r rune) rune {
+				if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.' {
+					return r
+				}
+				return '_'
+			}, nameWithoutExt)
+			outputFilename := fmt.Sprintf("%s.%s", nameWithoutExt, targetFormat)
+			outputPath := fmt.Sprintf("./static/%s", outputFilename)
+
+			// 创建文件读取器
+			reader := strings.NewReader(string(imageData))
+
+			// 解码图片
+			srcImage, _, err := image.Decode(reader)
 			if err != nil {
-				log.Printf("打开文件失败: %s - 错误: %v\n", fileHeader.Filename, err)
+				log.Printf("图片解码失败: %s - 错误: %v\n", filename, err)
 				return
 			}
-			defer file.Close()
+
+			// 创建输出文件
+			dstFile, err := os.Create(outputPath)
+			if err != nil {
+				log.Printf("创建输出文件失败: %s - 错误: %v\n", outputFilename, err)
+				return
+			}
+			defer dstFile.Close()
 
 			// 执行转换
-			outputFilename, err := convertImage(file, fileHeader.Filename, targetFormat)
+			switch targetFormat {
+			case "ico":
+				err = ico.Encode(dstFile, srcImage)
+			case "jpg":
+				// 处理透明背景，将其替换为白色
+				processedImage := removeTransparency(srcImage)
+				err = jpeg.Encode(dstFile, processedImage, &jpeg.Options{Quality: 85})
+			case "png":
+				err = png.Encode(dstFile, srcImage)
+			default:
+				err = fmt.Errorf("不支持的格式: %s", targetFormat)
+			}
+
 			if err != nil {
-				log.Printf("转换失败: %s - 错误: %v\n", fileHeader.Filename, err)
+				log.Printf("转换失败: %s - 错误: %v\n", filename, err)
 				return
 			}
 
-			log.Printf("转换成功: %s -> %s\n", fileHeader.Filename, outputFilename)
+			log.Printf("转换成功: %s -> %s\n", filename, outputFilename)
 
 			// 添加到结果列表
 			mu.Lock()
 			results = append(results, map[string]string{
-				"original": fileHeader.Filename,
-				"url":      "/static/" + outputFilename,
-				"filename": outputFilename,
+				"original":     filename,
+				"converted":    outputFilename,
+				"path":         outputPath,
 			})
 			mu.Unlock()
-		}(i, fileHeader)
+		}(i, imageData, filenames[i])
 	}
 
 	// 等待所有文件处理完成
@@ -161,17 +271,15 @@ func convertHandler(c *gin.Context) {
 
 	if len(results) == 0 {
 		log.Printf("所有文件转换失败\n")
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "所有文件转换失败"})
-		return
+		return nil, fmt.Errorf("所有文件转换失败")
 	}
 
-	log.Printf("转换完成 - 成功 %d/%d 个文件\n", len(results), len(files))
+	log.Printf("批量转换完成 - 成功 %d/%d 个文件\n", len(results), len(imageDataList))
 
-	// 返回转换结果
-	c.JSON(http.StatusOK, gin.H{
+	return map[string]interface{}{
 		"success": true,
 		"results": results,
-	})
+	}, nil
 }
 
 // 处理透明背景，将其替换为白色
@@ -205,56 +313,4 @@ func removeTransparency(img image.Image) image.Image {
 	}
 
 	return newImg
-}
-
-// 图片转换函数
-func convertImage(reader io.Reader, originalFilename string, targetFormat string) (string, error) {
-	// 解码图片
-	srcImage, _, err := image.Decode(reader)
-	if err != nil {
-		return "", fmt.Errorf("图片解码失败: %v", err)
-	}
-
-	// 使用原始文件名的基础部分，只更改扩展名，确保文件名安全
-	// 移除路径部分，只保留文件名
-	baseName := filepath.Base(originalFilename)
-	// 移除文件扩展名
-	nameWithoutExt := baseName[:len(baseName)-len(filepath.Ext(baseName))]
-	// 确保文件名不包含特殊字符
-	nameWithoutExt = strings.Map(func(r rune) rune {
-		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.' {
-			return r
-		}
-		return '_'
-	}, nameWithoutExt)
-	// 生成安全的输出文件名
-	outputFilename := fmt.Sprintf("%s.%s", nameWithoutExt, targetFormat)
-	outputPath := fmt.Sprintf("./static/%s", outputFilename)
-
-	// 创建输出文件
-	dstFile, err := os.Create(outputPath)
-	if err != nil {
-		return "", fmt.Errorf("创建输出文件失败: %v", err)
-	}
-	defer dstFile.Close()
-
-	// 执行转换
-	switch targetFormat {
-	case "ico":
-		err = ico.Encode(dstFile, srcImage)
-	case "jpg":
-		// 处理透明背景，将其替换为白色
-		processedImage := removeTransparency(srcImage)
-		err = jpeg.Encode(dstFile, processedImage, &jpeg.Options{Quality: 85})
-	case "png":
-		err = png.Encode(dstFile, srcImage)
-	default:
-		err = fmt.Errorf("不支持的格式: %s", targetFormat)
-	}
-
-	if err != nil {
-		return "", fmt.Errorf("图片转换失败: %v", err)
-	}
-
-	return outputFilename, nil
 }
