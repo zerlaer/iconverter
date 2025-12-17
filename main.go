@@ -1,18 +1,18 @@
 package main
 
 import (
+	"bytes"
 	"embed"
+	"encoding/base64"
 	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
 	"image/png"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
-	"time"
 
 	ico "github.com/Kodeworks/golang-image-ico"
 	log "github.com/sirupsen/logrus"
@@ -41,25 +41,11 @@ func (f *SimpleFormatter) Format(entry *log.Entry) ([]byte, error) {
 
 // 日志初始化配置
 func init() {
-	// 创建日志文件夹
-	logDir := "./logs"
-	if err := os.MkdirAll(logDir, 0755); err != nil {
-		log.Fatalf("创建日志文件夹失败: %v", err)
-	}
-
-	// 创建日志文件
-	logFilename := fmt.Sprintf("%s/%s.log", logDir, time.Now().Format("2006-01-02"))
-	logFile, err := os.OpenFile(logFilename, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
-	if err != nil {
-		log.Fatalf("打开日志文件失败: %v", err)
-	}
-
 	// 设置日志格式和级别
 	log.SetLevel(log.InfoLevel)
 	log.SetFormatter(&SimpleFormatter{})
-
-	// 设置日志输出到控制台和文件
-	log.SetOutput(io.MultiWriter(os.Stdout, logFile))
+	// 只输出日志到控制台，不创建日志文件
+	log.SetOutput(os.Stdout)
 }
 
 // App struct
@@ -71,15 +57,11 @@ func NewApp() *App {
 }
 
 func main() {
-	log.Println("正在启动图片转换服务器...")
 
 	// 创建应用程序实例
 	app := NewApp()
 
-	// 设置静态文件目录（确保目录存在）
-	if err := os.MkdirAll("./static", 0755); err != nil {
-		log.Fatalf("创建静态文件目录失败: %v", err)
-	}
+	
 
 	// 创建 Wails 应用程序
 	err := wails.Run(&options.App{
@@ -104,12 +86,18 @@ func main() {
 }
 
 // ConvertImage 转换图片格式
-func (a *App) ConvertImage(imageData []byte, filename string, targetFormat string) (map[string]interface{}, error) {
+func (a *App) ConvertImage(base64Image string, filename string, targetFormat string) (map[string]interface{}, error) {
 	log.Printf("收到转换请求: %s -> %s\n", filename, targetFormat)
 
 	// 验证目标格式
 	if targetFormat != "ico" && targetFormat != "jpg" && targetFormat != "png" {
 		return nil, fmt.Errorf("不支持的目标格式")
+	}
+
+	// 解码 base64 字符串
+	imageData, err := base64.StdEncoding.DecodeString(base64Image)
+	if err != nil {
+		return nil, fmt.Errorf("base64解码失败: %v", err)
 	}
 
 	// 设置最大上传文件大小（10MB）
@@ -128,10 +116,9 @@ func (a *App) ConvertImage(imageData []byte, filename string, targetFormat strin
 		return '_'
 	}, nameWithoutExt)
 	outputFilename := fmt.Sprintf("%s.%s", nameWithoutExt, targetFormat)
-	outputPath := fmt.Sprintf("./static/%s", outputFilename)
 
 	// 创建文件读取器
-	reader := strings.NewReader(string(imageData))
+	reader := bytes.NewReader(imageData)
 
 	// 解码图片
 	srcImage, _, err := image.Decode(reader)
@@ -139,23 +126,19 @@ func (a *App) ConvertImage(imageData []byte, filename string, targetFormat strin
 		return nil, fmt.Errorf("图片解码失败: %v", err)
 	}
 
-	// 创建输出文件
-	dstFile, err := os.Create(outputPath)
-	if err != nil {
-		return nil, fmt.Errorf("创建输出文件失败: %v", err)
-	}
-	defer dstFile.Close()
+	// 创建内存缓冲区
+	var buffer bytes.Buffer
 
 	// 执行转换
 	switch targetFormat {
 	case "ico":
-		err = ico.Encode(dstFile, srcImage)
+		err = ico.Encode(&buffer, srcImage)
 	case "jpg":
 		// 处理透明背景，将其替换为白色
 		processedImage := removeTransparency(srcImage)
-		err = jpeg.Encode(dstFile, processedImage, &jpeg.Options{Quality: 85})
+		err = jpeg.Encode(&buffer, processedImage, &jpeg.Options{Quality: 85})
 	case "png":
-		err = png.Encode(dstFile, srcImage)
+		err = png.Encode(&buffer, srcImage)
 	default:
 		err = fmt.Errorf("不支持的格式: %s", targetFormat)
 	}
@@ -164,19 +147,23 @@ func (a *App) ConvertImage(imageData []byte, filename string, targetFormat strin
 		return nil, fmt.Errorf("图片转换失败: %v", err)
 	}
 
+	// 将转换后的图片编码为base64
+	base64Data := base64.StdEncoding.EncodeToString(buffer.Bytes())
+
 	log.Printf("转换成功: %s -> %s\n", filename, outputFilename)
 
 	return map[string]interface{}{
 		"success":      true,
 		"original":     filename,
 		"converted":    outputFilename,
-		"path":         outputPath,
+		"base64":       base64Data,
+		"contentType":  "image/" + targetFormat,
 	}, nil
 }
 
 // BatchConvertImage 批量转换图片格式
-func (a *App) BatchConvertImage(imageDataList [][]byte, filenames []string, targetFormat string) (map[string]interface{}, error) {
-	log.Printf("收到批量转换请求: %d 个文件 -> %s\n", len(imageDataList), targetFormat)
+func (a *App) BatchConvertImage(base64ImageList []string, filenames []string, targetFormat string) (map[string]interface{}, error) {
+	log.Printf("收到批量转换请求: %d 个文件 -> %s\n", len(base64ImageList), targetFormat)
 
 	// 验证目标格式
 	if targetFormat != "ico" && targetFormat != "jpg" && targetFormat != "png" {
@@ -187,22 +174,29 @@ func (a *App) BatchConvertImage(imageDataList [][]byte, filenames []string, targ
 	maxFileSize := int64(10 * 1024 * 1024)
 
 	// 处理所有上传的文件
-	results := make([]map[string]string, 0, len(imageDataList))
+	results := make([]map[string]interface{}, 0, len(base64ImageList))
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 
-	for i, imageData := range imageDataList {
-		// 限制文件大小
-		if int64(len(imageData)) > maxFileSize {
-			log.Printf("文件过大: %s - 大小: %d bytes\n", filenames[i], len(imageData))
-			continue
-		}
-
+	for i, base64Image := range base64ImageList {
 		wg.Add(1)
-		go func(i int, imageData []byte, filename string) {
+		go func(i int, base64Image string, filename string) {
 			defer wg.Done()
 
-			log.Printf("处理文件 %d/%d: %s (%d bytes)\n", i+1, len(imageDataList), filename, len(imageData))
+			log.Printf("处理文件 %d/%d: %s\n", i+1, len(base64ImageList), filename)
+
+			// 解码 base64 字符串
+			imageData, err := base64.StdEncoding.DecodeString(base64Image)
+			if err != nil {
+				log.Printf("base64解码失败: %s - 错误: %v\n", filename, err)
+				return
+			}
+
+			// 限制文件大小
+			if int64(len(imageData)) > maxFileSize {
+				log.Printf("文件过大: %s - 大小: %d bytes\n", filename, len(imageData))
+				return
+			}
 
 			// 使用原始文件名的基础部分，只更改扩展名，确保文件名安全
 			baseName := filepath.Base(filename)
@@ -214,10 +208,9 @@ func (a *App) BatchConvertImage(imageDataList [][]byte, filenames []string, targ
 				return '_'
 			}, nameWithoutExt)
 			outputFilename := fmt.Sprintf("%s.%s", nameWithoutExt, targetFormat)
-			outputPath := fmt.Sprintf("./static/%s", outputFilename)
 
 			// 创建文件读取器
-			reader := strings.NewReader(string(imageData))
+			reader := bytes.NewReader(imageData)
 
 			// 解码图片
 			srcImage, _, err := image.Decode(reader)
@@ -226,24 +219,19 @@ func (a *App) BatchConvertImage(imageDataList [][]byte, filenames []string, targ
 				return
 			}
 
-			// 创建输出文件
-			dstFile, err := os.Create(outputPath)
-			if err != nil {
-				log.Printf("创建输出文件失败: %s - 错误: %v\n", outputFilename, err)
-				return
-			}
-			defer dstFile.Close()
+			// 创建内存缓冲区
+			var buffer bytes.Buffer
 
 			// 执行转换
 			switch targetFormat {
 			case "ico":
-				err = ico.Encode(dstFile, srcImage)
+				err = ico.Encode(&buffer, srcImage)
 			case "jpg":
 				// 处理透明背景，将其替换为白色
 				processedImage := removeTransparency(srcImage)
-				err = jpeg.Encode(dstFile, processedImage, &jpeg.Options{Quality: 85})
+				err = jpeg.Encode(&buffer, processedImage, &jpeg.Options{Quality: 85})
 			case "png":
-				err = png.Encode(dstFile, srcImage)
+				err = png.Encode(&buffer, srcImage)
 			default:
 				err = fmt.Errorf("不支持的格式: %s", targetFormat)
 			}
@@ -253,17 +241,21 @@ func (a *App) BatchConvertImage(imageDataList [][]byte, filenames []string, targ
 				return
 			}
 
+			// 将转换后的图片编码为base64
+			base64Data := base64.StdEncoding.EncodeToString(buffer.Bytes())
+
 			log.Printf("转换成功: %s -> %s\n", filename, outputFilename)
 
 			// 添加到结果列表
 			mu.Lock()
-			results = append(results, map[string]string{
+			results = append(results, map[string]interface{}{
 				"original":     filename,
 				"converted":    outputFilename,
-				"path":         outputPath,
+				"base64":       base64Data,
+				"contentType":  "image/" + targetFormat,
 			})
 			mu.Unlock()
-		}(i, imageData, filenames[i])
+		}(i, base64Image, filenames[i])
 	}
 
 	// 等待所有文件处理完成
@@ -274,7 +266,7 @@ func (a *App) BatchConvertImage(imageDataList [][]byte, filenames []string, targ
 		return nil, fmt.Errorf("所有文件转换失败")
 	}
 
-	log.Printf("批量转换完成 - 成功 %d/%d 个文件\n", len(results), len(imageDataList))
+	log.Printf("批量转换完成 - 成功 %d/%d 个文件\n", len(results), len(base64ImageList))
 
 	return map[string]interface{}{
 		"success": true,
