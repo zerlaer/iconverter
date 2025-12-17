@@ -1,0 +1,45 @@
+# Build output
+build/
+temp_wails/
+
+# IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Logs
+logs/
+*.log
+
+# Backup files
+*.backup
+*.bak
+
+# Temporary files
+tmp/
+*.tmp
+
+# Environment variables
+.env
+.env.local
+.env.*.local
+
+# Go build artifacts
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.syso
+
+# Wails frontend files
+frontend/wailsjs/
+
+# Node.js dependencies
+node_modules/

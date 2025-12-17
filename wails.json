@@ -1,0 +1,14 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "iconverter",
+  "outputfilename": "iconverter",
+  "frontend:install": "",
+  "frontend:build": "",
+  "frontend:dev:watcher": "",
+  "frontend:dev:serverUrl": "auto",
+  "author": {
+    "name": "zerlaer",
+    "email": "zerlaer@hotmail.com"
+  },
+  "appicon": "output.ico"
+}
