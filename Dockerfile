@@ -6,8 +6,10 @@ WORKDIR /app
 
 # 复制go.mod和go.sum文件
 COPY go.mod go.sum ./
-RUN export GO111MODULE=on
-RUN export GOPROXY=https://goproxy.cn
+
+# 设置Go代理环境变量
+ENV GOPROXY=https://goproxy.cn,direct
+ENV GO111MODULE=on
 
 # 下载依赖
 RUN go mod download
