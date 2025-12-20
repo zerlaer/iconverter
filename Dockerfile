@@ -6,6 +6,8 @@ WORKDIR /app
 
 # 复制go.mod和go.sum文件
 COPY go.mod go.sum ./
+RUN export GO111MODULE=on
+RUN export GOPROXY=https://goproxy.cn
 
 # 下载依赖
 RUN go mod download
