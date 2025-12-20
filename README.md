@@ -1,15 +1,15 @@
 # 图片转换服务器
 
-一个基于Go语言开发的高性能图片格式转换服务器，支持多文件并发转换和友好的日志输出。
+一个基于 Go 语言开发的高性能图片格式转换服务器，支持多文件并发转换和友好的日志输出。
 
 ## 功能特性
 
-- ✨ **多格式支持**：支持PNG、JPG和ICO格式之间的转换
+- ✨ **多格式支持**：支持 PNG、JPG 和 ICO 格式之间的转换
 - 🔄 **批量转换**：支持同时上传和转换多个图片文件
 - 🚀 **高性能**：使用并发处理技术，提高多文件转换效率
 - 📝 **简洁日志**：自定义日志格式，去除冗余信息，易于阅读
 - 🛡️ **安全可靠**：包含文件大小限制和安全的文件名处理
-- 🎨 **透明背景处理**：转换为JPG格式时自动处理透明背景
+- 🎨 **透明背景处理**：转换为 JPG 格式时自动处理透明背景
 
 ## 支持的转换格式
 
@@ -23,9 +23,9 @@
 ## 技术栈
 
 - **后端框架**：Gin (https://github.com/gin-gonic/gin)
-- **日志库**：Logrus (https://github.com/sirupsen/logrus)
-- **图片处理**：Golang标准库 + imaging (https://github.com/disintegration/imaging)
-- **ICO支持**：golang-image-ico (https://github.com/Kodeworks/golang-image-ico)
+- **日志库**：Zap (https://github.com/uber-go/zap)
+- **图片处理**：Golang 标准库
+- **ICO 支持**：golang-image-ico (https://github.com/Kodeworks/golang-image-ico)
 
 ## 安装和使用
 
@@ -56,12 +56,12 @@ go run main.go
 
 4. 访问应用：
 
-打开浏览器访问 `http://localhost:8080`
+打开浏览器访问 `http://localhost:8020`
 
 ### 使用说明
 
 1. 在网页界面中选择要转换的图片文件（支持多选）
-2. 选择目标格式（PNG、JPG或ICO）
+2. 选择目标格式（PNG、JPG 或 ICO）
 3. 点击"转换"按钮开始转换
 4. 转换完成后，点击下载链接获取转换后的图片
 
@@ -85,7 +85,7 @@ iconverter/
 
 ```
 2025-12-16 21:51:20 INFO 正在启动图片转换服务器...
-2025-12-16 21:51:20 INFO 服务器已启动，监听端口: :8080
+2025-12-16 21:51:20 INFO 服务器已启动，监听端口: :8020
 2025-12-16 21:52:30 INFO 收到转换请求
 2025-12-16 21:52:30 INFO 文件上传成功 - 共 2 个文件
 2025-12-16 21:52:30 INFO 处理文件 1/2: example.png (1024 bytes)
@@ -119,23 +119,14 @@ go test ./...
 
 ## 安全特性
 
-- 文件大小限制：默认限制10MB，防止过大文件攻击
+- 文件大小限制：默认限制 10MB，防止过大文件攻击
 - 安全的文件名处理：防止路径遍历攻击
 - 输入验证：验证目标格式是否受支持
 
-## 贡献指南
-
-欢迎提交Issue和Pull Request来帮助改进项目！
-
-1. Fork 项目
-2. 创建特性分支 (`git checkout -b feature/AmazingFeature`)
-3. 提交更改 (`git commit -m 'Add some AmazingFeature'`)
-4. 推送到分支 (`git push origin feature/AmazingFeature`)
-5. 打开 Pull Request
 
 ## 许可证
 
-本项目采用MIT许可证，详情请见LICENSE文件。
+本项目采用 MIT 许可证，详情请见 LICENSE 文件。
 
 ## 联系方式
 

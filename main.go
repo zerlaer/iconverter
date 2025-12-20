@@ -17,55 +17,84 @@ import (
 
 	ico "github.com/Kodeworks/golang-image-ico"
 	"github.com/gin-gonic/gin"
-	log "github.com/sirupsen/logrus"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 )
-
-// SimpleFormatter 自定义日志格式化器，输出简洁的日志格式
-// 格式：2025-12-16 21:51:20 INFO 正在启动图片转换服务器...
-type SimpleFormatter struct{}
-
-// Format 实现 logrus.Formatter 接口，自定义日志输出格式
-func (f *SimpleFormatter) Format(entry *log.Entry) ([]byte, error) {
-	// 构建日志消息：时间戳 级别 消息
-	msg := fmt.Sprintf("%s %s %s\n",
-		entry.Time.Format("2006-01-02 15:04:05"),
-		strings.ToUpper(entry.Level.String()),
-		entry.Message,
-	)
-	return []byte(msg), nil
-}
 
 // 日志初始化配置
 func init() {
 	// 创建日志文件夹
 	logDir := "./logs"
 	if err := os.MkdirAll(logDir, 0755); err != nil {
-		log.Fatalf("创建日志文件夹失败: %v", err)
+		fmt.Fprintf(os.Stderr, "创建日志文件夹失败: %v\n", err)
+		os.Exit(1)
 	}
 
 	// 创建日志文件
 	logFilename := fmt.Sprintf("%s/%s.log", logDir, time.Now().Format("2006-01-02"))
 	logFile, err := os.OpenFile(logFilename, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
 	if err != nil {
-		log.Fatalf("打开日志文件失败: %v", err)
+		fmt.Fprintf(os.Stderr, "打开日志文件失败: %v\n", err)
+		os.Exit(1)
 	}
 
-	// 设置日志格式和级别
-	log.SetLevel(log.InfoLevel)
-	log.SetFormatter(&SimpleFormatter{})
+	// 自定义时间格式
+	customTimeEncoder := func(t time.Time, enc zapcore.PrimitiveArrayEncoder) {
+		enc.AppendString(t.Format("2006-01-02 15:04:05"))
+	}
 
-	// 设置日志输出到控制台和文件
-	log.SetOutput(io.MultiWriter(os.Stdout, logFile))
+	// 自定义级别格式
+	customLevelEncoder := func(level zapcore.Level, enc zapcore.PrimitiveArrayEncoder) {
+		enc.AppendString(strings.ToUpper(level.String()))
+	}
+
+	// 自定义编码器配置
+	encoderConfig := zapcore.EncoderConfig{
+		TimeKey:        "time",
+		LevelKey:       "level",
+		NameKey:        "logger",
+		CallerKey:      "caller",
+		MessageKey:     "msg",
+		StacktraceKey:  "stacktrace",
+		LineEnding:     zapcore.DefaultLineEnding,
+		EncodeLevel:    customLevelEncoder,
+		EncodeTime:     customTimeEncoder,
+		EncodeDuration: zapcore.SecondsDurationEncoder,
+		EncodeCaller:   zapcore.ShortCallerEncoder,
+	}
+
+	// 创建编码器
+	encoder := zapcore.NewConsoleEncoder(encoderConfig)
+
+	// 创建输出器
+	consoleWriter := zapcore.AddSync(os.Stdout)
+	fileWriter := zapcore.AddSync(logFile)
+
+	// 设置日志级别
+	atomicLevel := zap.NewAtomicLevel()
+	atomicLevel.SetLevel(zap.InfoLevel)
+
+	// 创建核心
+	core := zapcore.NewTee(
+		zapcore.NewCore(encoder, consoleWriter, atomicLevel),
+		zapcore.NewCore(encoder, fileWriter, atomicLevel),
+	)
+
+	// 创建logger
+	logger := zap.New(core, zap.AddCaller(), zap.AddStacktrace(zap.ErrorLevel))
+
+	// 替换全局logger
+	zap.ReplaceGlobals(logger)
 }
 
 func main() {
-	log.Println("正在启动图片转换服务器...")
+	zap.S().Info("正在启动图片转换服务器...")
 	gin.SetMode(gin.ReleaseMode)
 	// 创建Gin路由引擎
 	r := gin.Default()
 	// 设置静态文件目录（确保目录存在）
 	if err := os.MkdirAll("./static", 0755); err != nil {
-		log.Fatalf("创建静态文件目录失败: %v", err)
+		zap.S().Fatalf("创建静态文件目录失败: %v", err)
 	}
 	r.Static("/static", "./static")
 	// 设置模板目录
@@ -76,8 +105,8 @@ func main() {
 	r.POST("/convert", convertHandler)
 
 	// 启动服务器
-	log.Printf("服务器已启动，监听端口: %s\n", ":8080")
-	r.Run(":8080")
+	zap.S().Infof("服务器已启动，监听端口: %s", ":8020")
+	r.Run(":8020")
 }
 
 // 首页处理函数
@@ -86,9 +115,9 @@ func indexHandler(c *gin.Context) {
 }
 
 // 图片转换处理函数
-func convertHandler(c *gin.Context) {
+	func convertHandler(c *gin.Context) {
 	targetFormat := c.PostForm("format")
-	log.Printf("收到转换请求\n")
+	zap.S().Info("收到转换请求")
 
 	// 验证目标格式
 	if targetFormat != "ico" && targetFormat != "jpg" && targetFormat != "png" {
@@ -99,13 +128,13 @@ func convertHandler(c *gin.Context) {
 	// 获取多文件上传
 	form, err := c.MultipartForm()
 	if err != nil {
-		log.Printf("文件上传失败 - 错误: %v\n", err)
+		zap.S().Errorf("文件上传失败 - 错误: %v", err)
 		c.JSON(http.StatusBadRequest, gin.H{"error": "文件上传失败"})
 		return
 	}
 
 	files := form.File["image"]
-	log.Printf("文件上传成功 - 共 %d 个文件\n", len(files))
+	zap.S().Infof("文件上传成功 - 共 %d 个文件", len(files))
 
 	// 设置最大上传文件大小（10MB）
 	maxFileSize := int64(10 * 1024 * 1024)
@@ -118,7 +147,7 @@ func convertHandler(c *gin.Context) {
 	for i, fileHeader := range files {
 		// 限制文件大小
 		if fileHeader.Size > maxFileSize {
-			log.Printf("文件过大: %s - 大小: %d bytes\n", fileHeader.Filename, fileHeader.Size)
+			zap.S().Infof("文件过大: %s - 大小: %d bytes", fileHeader.Filename, fileHeader.Size)
 			continue
 		}
 
@@ -126,12 +155,12 @@ func convertHandler(c *gin.Context) {
 		go func(i int, fileHeader *multipart.FileHeader) {
 			defer wg.Done()
 
-			log.Printf("处理文件 %d/%d: %s (%d bytes)\n", i+1, len(files), fileHeader.Filename, fileHeader.Size)
+			zap.S().Infof("处理文件 %d/%d: %s (%d bytes)", i+1, len(files), fileHeader.Filename, fileHeader.Size)
 
 			// 打开文件
 			file, err := fileHeader.Open()
 			if err != nil {
-				log.Printf("打开文件失败: %s - 错误: %v\n", fileHeader.Filename, err)
+				zap.S().Errorf("打开文件失败: %s - 错误: %v", fileHeader.Filename, err)
 				return
 			}
 			defer file.Close()
@@ -139,11 +168,11 @@ func convertHandler(c *gin.Context) {
 			// 执行转换
 			outputFilename, err := convertImage(file, fileHeader.Filename, targetFormat)
 			if err != nil {
-				log.Printf("转换失败: %s - 错误: %v\n", fileHeader.Filename, err)
+				zap.S().Errorf("转换失败: %s - 错误: %v", fileHeader.Filename, err)
 				return
 			}
 
-			log.Printf("转换成功: %s -> %s\n", fileHeader.Filename, outputFilename)
+			zap.S().Infof("转换成功: %s -> %s", fileHeader.Filename, outputFilename)
 
 			// 添加到结果列表
 			mu.Lock()
@@ -160,12 +189,12 @@ func convertHandler(c *gin.Context) {
 	wg.Wait()
 
 	if len(results) == 0 {
-		log.Printf("所有文件转换失败\n")
+		zap.S().Error("所有文件转换失败")
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "所有文件转换失败"})
 		return
 	}
 
-	log.Printf("转换完成 - 成功 %d/%d 个文件\n", len(results), len(files))
+	zap.S().Infof("转换完成 - 成功 %d/%d 个文件", len(results), len(files))
 
 	// 返回转换结果
 	c.JSON(http.StatusOK, gin.H{

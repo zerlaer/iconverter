@@ -1,0 +1,14 @@
+version: '3.8'
+
+services:
+  iconverter:
+    build: .
+    container_name: iconverter
+    restart: unless-stopped
+    ports:
+      - "8020:8020"
+    volumes:
+      - ./static:/app/static
+      - ./logs:/app/logs
+    environment:
+      - GIN_MODE=release
